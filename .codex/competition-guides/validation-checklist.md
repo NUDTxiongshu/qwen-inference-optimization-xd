@@ -62,7 +62,7 @@ Delta = (Baseline 精度 - 参赛方案精度) / Baseline 精度 * 100%
 
 ## Benchmark 记录模板
 
-每项性能实验至少记录：
+每项性能实验至少记录到 [`experiments/`](experiments/) 下对应实验文件：
 
 - 改动目标和关键代码路径。
 - 预期影响的指标：吞吐、TTFT P99、TPOT P99、显存、完成率或精度。

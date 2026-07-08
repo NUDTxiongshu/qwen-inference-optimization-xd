@@ -202,6 +202,7 @@ cython_debug/
 
 # Results
 *.csv
+!tools/vllm-rocm/tunableop_results0.csv
 
 # Python pickle files
 *.pkl

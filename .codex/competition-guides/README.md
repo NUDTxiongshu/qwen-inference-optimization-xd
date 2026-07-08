@@ -29,4 +29,5 @@
 - `hipprof-profiling-guide.md`：DCU kernel、timeline 和 PMC 性能瓶颈定位手册。
 - `mmac-kernel-optimization-guide.md`：BOWEN DCU MMAC/TensorCore custom kernel 优化判断与实现约束。
 - `validation-checklist.md`：验证与提交前检查，适合每轮实验后记录结果。
-- `experiment-log.md`：统一实验台账，适合汇总线程、worktree、测试命令和结果结论。
+- `experiment-log.md`：实验记录指南和模板入口。
+- `experiments/`：单次实验记录目录，一个实验一个文件，适合保存线程、worktree、测试命令和结果结论。

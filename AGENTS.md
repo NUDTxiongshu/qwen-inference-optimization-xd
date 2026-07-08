@@ -97,7 +97,9 @@ For multi-agent or multi-thread work, follow
 as coordinator, use separate worktree threads for independent experiments, keep
 sub-agents short-lived and narrowly scoped, and run all build/service/benchmark
 validation serially on the single DCU. Record experiment outcomes in
-`.codex/competition-guides/experiment-log.md`.
+`.codex/competition-guides/experiments/` under one file per experiment. Use
+`.codex/competition-guides/experiment-log.md` only as the recording guide and
+template.
 
 This environment does not provide `rg`. Do not use `rg` as the default search
 tool in this repository. Use available tools such as `find`, `grep`, `sed`,
@@ -195,12 +197,13 @@ For each performance experiment, capture:
 - Any compliance or precision risk.
 
 Before ending an optimization or validation task, add an experience review to
-`.codex/competition-guides/experiment-log.md` or explain why none is needed.
-Answer whether the experience should remain in the log, update a guide, or
-eventually update the personal `vllm-competition-optimizer` skill. Do not create
-or update that skill until at least one real optimization loop has completed;
-when it is updated, update repository guides first and keep the skill as a short
-pointer to those guides.
+the matching file under `.codex/competition-guides/experiments/` or explain why
+none is needed. Use `.codex/competition-guides/experiment-log.md` only as the
+recording guide and template. Answer whether the experience should remain in the
+experiment file, update a guide, or eventually update the personal
+`vllm-competition-optimizer` skill. Do not create or update that skill until at
+least one real optimization loop has completed; when it is updated, update
+repository guides first and keep the skill as a short pointer to those guides.
 
 Do not write hard-coded baseline numbers into the implementation. Baseline data
 must come from official evaluation or same-environment measurement records.

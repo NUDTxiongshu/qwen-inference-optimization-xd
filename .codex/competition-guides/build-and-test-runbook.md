@@ -17,6 +17,20 @@ pip install dist/vllm-*.whl --no-deps
 - 如果当前工作目录就是仓库根目录，可以用当前真实路径替代 `/public/home/{用户名}/vllm_cscc`。
 - `python setup.py bdist_wheel` 失败时停止，不要继续安装旧 wheel 或运行性能测试。
 - `pip install dist/vllm-*.whl --no-deps` 失败时停止，先修复安装问题。
+- 如果 wheel 已经编译完成但 `vllm` 命令缺失、`import vllm` 失败，或 `vllm._C` 找不到，不要用临时 `PYTHONPATH` wrapper 启动服务。先用当前 Python 强制安装已有 wheel：
+
+```bash
+cd /public/home/{用户名}/vllm_cscc
+python3 -m pip install --force-reinstall dist/vllm-*.whl --no-deps
+command -v vllm
+python3 - <<'PY'
+import importlib.util
+print(importlib.util.find_spec("vllm"))
+print(importlib.util.find_spec("vllm._C"))
+PY
+```
+
+- 普通 `pip install dist/vllm-*.whl --no-deps` 可能因为同版本元数据安装而跳过实际文件安装；此时 `pip show vllm` 可能存在，但 console script 和 compiled ops 仍不可用。
 - 改了 kernel、调度、算子融合、编译参数、Python 热路径后，都要重新构建并安装 wheel。
 - 容器重启后需要重新编译和安装，再启动服务。
 
@@ -62,7 +76,18 @@ curl http://127.0.0.1:8001/v1/chat/completions \
 执行要求：
 
 - 首次服务启动可能较久，等待服务完成模型加载后再运行测试。
+- 人工终端中优先前台运行 `./start_vllm.sh`。若 Codex 需要后台运行服务并继续执行测试，使用独立 session 启动，例如 `setsid ./start_vllm.sh > /path/to/service.log 2>&1 &`，避免后续 client runner 或 shell process-group cleanup 误杀服务，造成精度脚本连接失败或空结果表。
+- Qwen3.5-27B 本地 safetensors 分片模型可使用 `--load-format runai_streamer` 缩短普通服务启动的权重加载阶段。若启动脚本含该参数，日志应出现 `load_format=runai_streamer` 和 `Loading safetensors using Runai Model Streamer`。如果评测环境缺少 `runai_model_streamer`，服务会在权重加载阶段失败，应回退该参数。
+- 启动验证应记录关键时间点：启动命令时间、模型加载耗时、`torch.compile` 耗时、warmup/profile 耗时、`Application startup complete` 时间、首次 curl 耗时和第二次 warm curl 耗时。
+- profiling 任务如果需要 hipprof 数据，默认不要普通启动后再寻找 attach；按 [`hipprof-profiling-guide.md`](hipprof-profiling-guide.md) 使用 `hipprof --hip-trace --trace-off --follow-fork --session <name> ./start_vllm.sh` 包住服务启动，ready 且完成两次 warm curl 后再用 session client 打开短 trace 窗口。
+- 不要高频率轮询启动状态。一次本地普通启动观测中，`runai_streamer` 权重加载约 198 秒，`torch.compile` 约 12 秒，初始 warmup/profile 约 58 秒，从首条服务日志到 `Application startup complete` 约 321 秒；一次 `hipprof --trace-off --session` 包启动观测中，从首条服务日志到 ready 约 393 秒。后续 agent 可按阶段等待：
+  - 启动后先等待约 2 分钟再做第一次日志和 `hy-smi` 检查。
+  - 看到 `Runai Model Streamer` 进度后，每 2 分钟左右检查一次即可。
+  - 看到模型加载 100% 或 `Model loading took ...` 后，等待 2 到 3 分钟再检查 `torch.compile` / warmup 进度。
+  - 看到 `Capturing CUDA graphs` 后，等待 60 到 90 秒再检查端口。
+  - 看到 `Application startup complete` 后再执行 curl。
 - curl 无响应、返回错误或端口不可达时，不要继续跑吞吐或精度测试。
+- 第一次 curl 可能触发额外请求路径编译或 warmup，不能单独代表服务稳态可用性；若第一次成功但很慢，应立即再跑一次相同的 `max_tokens=1` curl，确认 warm 状态。
 - 关闭服务终端、关闭容器或服务异常退出后，必须重新执行 `./start_vllm.sh`。
 - 测试前可用 `hy-smi` 检查 DCU 状态，确认没有残留异常进程占用资源。
 
@@ -94,6 +119,23 @@ Agent 使用规则：
 ```text
 --no-enable-prefix-caching
 ```
+
+### 当前候选运行时环境：PyTorch TunableOp
+
+EXP-005 确认在本地 `gfx936` 环境中，PyTorch TunableOp 读取预调好的
+rocBLAS solution CSV 后，可以降低 Qwen3.5 decode GEMM 的 TPOT。服务运行
+时必须关闭 tuning，只读取已有结果：
+
+```bash
+export PYTORCH_TUNABLEOP_ENABLED=1
+export PYTORCH_TUNABLEOP_TUNING=0
+export PYTORCH_TUNABLEOP_FILENAME=/public/home/xdzs2026_c250/vllm_cscc/tools/vllm-rocm/tunableop_results%d.csv
+```
+
+不要在服务或正式评测中设置 `PYTORCH_TUNABLEOP_TUNING=1`。Tuning 会在
+runtime benchmark 多个 GEMM solution，显著增加 TTFT，并可能写出新的
+results 文件。若后续验证发现回归，可设置 `PYTORCH_TUNABLEOP_ENABLED=0`
+回滚到 PyTorch 默认 GEMM 路径。
 
 ## 推荐测试分层
 
