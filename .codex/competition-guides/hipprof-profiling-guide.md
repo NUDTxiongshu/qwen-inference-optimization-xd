@@ -16,17 +16,49 @@
 
 Trace 用于观察 HIP API、memcpy、kernel launch、kernel timeline 和 stream 空洞。
 
-基础命令：
+基础命令只适合短命令或小程序，不适合直接用于 Qwen3.5-27B vLLM 服务启动：
 
 ```bash
 hipprof --hip-trace <app command line>
 ```
 
-对 vLLM 服务，优先选择小样本流程：
+对 vLLM 服务，默认使用 trace 关闭的 session 方式启动服务，等 ready 和 warm curl 后再打开短 trace 窗口：
 
-1. 用 hipprof 包住 `testdata/start_vllm.sh` 或脚本内部实际的 vLLM serve 命令。
-2. 另开终端运行小样本吞吐测试，例如 `./run_throughput.sh all 1`，或单档 1 到 3 条。
-3. 测试结束后正常停止服务，让 hipprof flush 输出文件。
+```bash
+cd /public/home/{用户名}/testdata
+hipprof --hip-trace --trace-off --follow-fork --session <session_name> \
+  -o /public/home/{用户名}/profiles/<experiment>/<trace_name> \
+  ./start_vllm.sh 2>&1 | tee /public/home/{用户名}/profiles/<experiment>/service_hipprof_traceoff.log
+```
+
+另开终端控制 trace 窗口：
+
+```bash
+hipprof --session-client <session_name> --start
+# run exactly one small profiling workload, for example ./run_throughput.sh 4-8K 1
+hipprof --session-client <session_name> --stop
+hipprof --session-client <session_name> --flush
+```
+
+执行流程：
+
+1. 使用 `hipprof --hip-trace --trace-off --follow-fork --session <name>` 包住 `testdata/start_vllm.sh` 启动服务，但不要在模型加载、torch.compile、warmup 或 CUDA graph capture 阶段开启 trace。vLLM 的 EngineCore 子进程负责主要 GPU 工作，本地 EXP-001 采集证明 `--follow-fork` 应作为默认参数保留。
+2. 等 `Application startup complete` 后，完成一次 `max_tokens=1` curl，再重复一次相同 curl 作为 warm curl，确认服务已经过首请求编译/预热。
+3. 通过 `hipprof --session-client <name> --start` 打开 trace，只覆盖一个最小 profiling workload，例如 `./run_throughput.sh 4-8K 1` 或 `./run_throughput.sh 16-32K 1`。不要并发 benchmark。
+4. workload 完成后立即执行 `--stop` 和 `--flush`。不要对 vLLM/hipprof 所在终端直接 `Ctrl-C`，也不要在停止服务前先发 `hipprof --session-client <name> --exit`；这可能让 SQLite trace DB 保持 locked/journal 状态，最终回滚成只有 `CONFIG`、`STR_TABLE` 的空 DB。
+5. `--flush` 返回后，用目标服务进程自己的优雅退出路径停止服务，让 hipprof 父进程自然收尾并打印 `HIP_PROF:finish`。本地验证可对 vLLM APIServer PID 发 `SIGTERM`，不要杀 hipprof PID 或整个 shell/进程组。看到 `HIP_PROF:finish`、`*.hipkernel.csv`、`*.hiptrace.csv` 或有效 `HIP_*`/`HIPOPS_*` SQLite 表后，再进行后处理。
+6. 如果 `--flush` 后立即检查 DB，可能看到 `.db-journal` 和 `database is locked`。这是 hipprof 仍持有 trace 事务，不是可用输出。不要在此时后处理或中断 hipprof；先停止服务并等待 hipprof 完成导出。
+7. 当前 DTK 26.04 环境中的 `hipprof --session-client` 只能控制已经由 `hipprof --session <name>` 启动的目标进程；没有发现可 attach 到普通 ready vLLM PID 的命令行入口。`hipprof_ctrl -h` / `--help` 也不暴露 attach 用法。
+8. 本地 EXP-001 测得 `trace-off --session` 包启动可接受但仍有扰动：同日普通启动从首条服务日志到 ready 约 321 秒，trace-off 包启动约 393 秒；模型加载约从 198 秒增至 257 秒。后续采集默认接受该成本，以换取 ready 后可控短 trace 窗口。
+9. `rocprof --trace-period` 和 `rocprofv2 -tp` 能延迟采集窗口，但仍要求 profiler 从目标命令启动时开始包住进程；除非 hipprof session 不可用，否则不要优先用它们替代上述方式。
+
+启动观察节奏要低频：
+
+- 启动后先等待约 2 分钟再看第一次日志和 `hy-smi`。
+- 看到 `Runai Model Streamer` 进度后，每 2 分钟左右检查一次即可；不要为了刷新进度频繁读取终端或日志。
+- 看到模型加载 100% 或 `Model loading took ...` 后，等待 2 到 3 分钟再检查 `torch.compile` / warmup / graph capture。
+- 看到 `Capturing CUDA graphs` 后，等待 60 到 90 秒再检查 ready 状态。
+- 看到 `Application startup complete` 后再执行 curl 和 session trace 控制。
 
 服务型程序如果长时间不退出，且担心数据不落盘，可以临时使用：
 
@@ -35,6 +67,8 @@ hipprof --hip-trace --buffer-size 1 <app command line>
 ```
 
 `--buffer-size 1` 只适合调试实时落盘问题，会牺牲性能准确性，不要用于正式对比。
+
+如果当前 hipprof 版本不能对已 ready 的 vLLM 服务做低扰动短窗口采集，优先记录该限制并评估其他 ROCm 采集方式。不要为了 profile 方便修改服务接口、采样参数、模型语义、benchmark 参数或 scheduler 语义。
 
 Trace 输出通常包括：
 
@@ -92,6 +126,28 @@ hipprof --pmc-write <app command line>
 ```
 
 PMC 输出通常为 `pmc_results_<pid>.txt` 或对应 CSV。不要对整段长服务盲跑 PMC；先用 trace 缩小目标，再对热点 kernel 做短样本采集。
+
+当前 DTK 26.04 本地验证显示，`hipprof --pmc-off --session <name>` 加
+`hipprof --session-client <name> --start/--stop/--flush` 对 PMC 不可靠：
+standalone matmul 和 vLLM 服务中命令都返回 0，但不会生成 PMC CSV、DB 或
+`pmc_results_*`。`--pmc-off` 动态窗口不要作为默认 PMC 流程。
+
+当前可用的 vLLM PMC fallback 是静态 PMC 加精确 kernel 过滤：
+
+```bash
+cd /public/home/{用户名}/testdata
+hipprof --pmc --follow-fork --kernel-name '<exact_kernel_name_from_hipkernel_csv>' \
+  --pmc-type 3 \
+  -o /public/home/{用户名}/profiles/<experiment>/<pmc_name> \
+  ./start_vllm.sh
+```
+
+流程仍然是等待服务 ready、执行两次相同 `max_tokens=1` warm curl、只跑一个
+最小 workload，例如 `./run_throughput.sh 4-8K 1`，然后对目标 APIServer PID
+发 `SIGTERM` 并等待 `HIP_PROF:finish` 和 `<pmc_name>.csv`。该方式会从服务
+启动开始 profile，因此必须使用 `--kernel-name` 限定到已由 trace 确认的热点
+kernel，并在实验记录中说明可能包含启动、warmup 或 CUDA graph capture 阶段的
+同名 kernel。不要去掉 kernel 过滤跑全服务静态 PMC。
 
 ## 关键指标
 
@@ -157,6 +213,8 @@ PMC 输出通常为 `pmc_results_<pid>.txt` 或对应 CSV。不要对整段长�
 
 - 优先 profile `4-8K 1` 和 `16-32K 1`，分别观察短档和长上下文的瓶颈差异。
 - 对吞吐优化，重点看 decode 稳态区间；对 TTFT 回归，单独看首请求和 prefill。
+- profile 前先确认普通服务启动路径健康：`vllm` CLI 可用、`import vllm._C` 成功、服务通过两次 `max_tokens=1` curl。首个 curl 很慢而第二个 curl 快，通常说明首请求路径仍在 warmup，trace 窗口应放在第二次之后。
+- 普通服务日志中的 attention backend 是重要事实，应和 profile 一起记录。例如如果日志显示 `Using TRITON_ATTN attention backend`，不要把后续瓶颈先验归因到 AITER attention path。
 - PMC 采集前先从 `kernel.csv` 选出热点 kernel 名称，不要盲目采整段服务。
 - 采集 hipprof 后必须回到 `run_throughput.sh` 和 `run_accuracy.sh` 做回归验证。
 - 不要为了便于 profile 修改服务接口、采样参数、模型语义或 benchmark 统计逻辑。

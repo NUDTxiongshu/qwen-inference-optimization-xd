@@ -495,6 +495,34 @@ class TritonAttentionImpl(AttentionImpl):
         descale_shape = (cu_seqlens_q.shape[0] - 1, key_cache.shape[2])
         mm_prefix_range_tensor = attn_metadata.mm_prefix_range_tensor
 
+        if (
+            max_seqlen_q > 1
+            and max_seqlen_q == max_seqlen_k
+            and key is not None
+            and value is not None
+            and not self.kv_cache_dtype.startswith("fp8")
+            and self.alibi_slopes is None
+            and self.sinks is None
+            and self.logits_soft_cap == 0
+            and output_scale is None
+            and mm_prefix_range_tensor is None
+            and self.sliding_window == (-1, -1)
+        ):
+            context_attention_fwd(
+                q=query[:num_actual_tokens],
+                k=key[:num_actual_tokens],
+                v=value[:num_actual_tokens],
+                o=output[:num_actual_tokens],
+                b_start_loc=cu_seqlens_q,
+                b_seq_len=seqused_k,
+                max_input_len=max_seqlen_q,
+                is_causal=True,
+                softmax_scale=self.scale,
+                sliding_window_q=self.sliding_window[0],
+                sliding_window_k=self.sliding_window[1],
+            )
+            return output
+
         unified_attention(
             q=query[:num_actual_tokens],
             k=key_cache,

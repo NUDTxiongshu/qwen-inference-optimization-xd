@@ -875,6 +875,9 @@ def _get_tile_size(
         # Gemma3: use 32 for decode (default is 16)
         return 32
 
+    if is_prefill and sliding_window == 0 and head_size >= 256 and element_size >= 2:
+        return 16
+
     # Default behavior
     if is_prefill:
         return 32
@@ -938,10 +941,22 @@ def unified_attention(
     num_kv_heads = k.shape[2]
     num_queries_per_kv = num_query_heads // num_kv_heads
     head_size = q.shape[2]
+    sliding_window_val = 1 + window_size[0] if window_size[0] >= 0 else 0
 
-    BLOCK_M = (
-        16 if num_queries_per_kv <= 16 else triton.next_power_of_2(num_queries_per_kv)
-    )
+    if (
+        max_seqlen_q > 1
+        and sliding_window_val == 0
+        and head_size >= 256
+        and q.element_size() >= 2
+        and num_queries_per_kv <= 16
+    ):
+        BLOCK_M = 64
+    else:
+        BLOCK_M = (
+            16
+            if num_queries_per_kv <= 16
+            else triton.next_power_of_2(num_queries_per_kv)
+        )
     BLOCK_Q = BLOCK_M // num_queries_per_kv
 
     # Ideally we would launch with kernel with:
@@ -957,7 +972,6 @@ def unified_attention(
 
     # Tile sizes for prefill and decode. Gemma3 models use optimized values.
     # Note: tile size must be at least 32 for fp8 (element_size == 1).
-    sliding_window_val = 1 + window_size[0] if window_size[0] >= 0 else 0
     TILE_SIZE_PREFILL = _get_tile_size(
         head_size,
         sliding_window_val,

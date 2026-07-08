@@ -12,7 +12,7 @@
 - 创建或指派 worktree 实验线程。
 - 审查实验线程 diff、日志和测试结果。
 - 决定是否合并、回滚或继续实验。
-- 维护 [`experiment-log.md`](experiment-log.md) 的统一记录。
+- 维护 [`experiment-log.md`](experiment-log.md) 中的记录规则，并将单次实验结论写入 [`experiments/`](experiments/)。
 
 主协调线程不直接跑长测，不并发启动多个服务实例，不在没有证据时推动高风险 kernel/MMAC 改动。
 
@@ -57,7 +57,7 @@
 - 按 [`build-and-test-runbook.md`](build-and-test-runbook.md) 构建、安装、启动服务和运行测试。
 - 记录日志路径、命令、开始时间、服务状态和 DCU 状态。
 - 按 [`validation-checklist.md`](validation-checklist.md) 汇总吞吐、TTFT P99、TPOT P99、完成率、显存和精度。
-- 将结果回填到 [`experiment-log.md`](experiment-log.md)。
+- 将结果回填到 [`experiments/`](experiments/) 下对应实验文件。
 
 验证线程不得在测试中重新安装 wheel，不得并发跑多个吞吐或精度测试，不得删除当前测试日志。
 
@@ -171,12 +171,12 @@
 测试等级：<profiling-only/低风险/高风险/阶段候选>
 日志目录：<绝对路径>
 请按 build-and-test-runbook.md 构建、安装、启动服务和测试。
-完成时请回填 experiment-log.md 需要的吞吐、TTFT P99、TPOT P99、完成率、显存、精度、命令和日志路径。
+完成时请回填 experiments/ 下对应实验文件需要的吞吐、TTFT P99、TPOT P99、完成率、显存、精度、命令和日志路径。
 ```
 
 ## 经验沉淀规则
 
-每个实验结束前，主协调线程或验证线程必须做一次经验复盘，并写入 [`experiment-log.md`](experiment-log.md)：
+每个实验结束前，主协调线程或验证线程必须做一次经验复盘，并写入 [`experiments/`](experiments/) 下对应实验文件：
 
 - 有效做法。
 - 无效做法。
@@ -194,13 +194,13 @@
 | 构建、安装、服务启动、测试命令 | [`build-and-test-runbook.md`](build-and-test-runbook.md) |
 | hipprof、PMC、timeline、profile 方法 | [`hipprof-profiling-guide.md`](hipprof-profiling-guide.md) |
 | DCU、DTK、驱动、硬件健康事实 | [`dcu-dtk-optimization-guide.md`](dcu-dtk-optimization-guide.md) |
-| 单次实验数据、失败记录、临时观察 | [`experiment-log.md`](experiment-log.md) |
+| 单次实验数据、失败记录、临时观察 | [`experiments/`](experiments/) 下对应实验文件 |
 
 升级门槛：
 
 - 同类经验重复出现 2 次，才更新流程或专项文档。
 - 单次经验如果造成明显时间损失、错误方向、合规风险或测试污染，可以立即更新流程或专项文档。
-- 未达门槛的单次观察只保留在实验台账，不写入长期规则。
+- 未达门槛的单次观察只保留在单次实验文件，不写入长期规则。
 
 每次任务结束前，agent 必须回答：
 
@@ -217,7 +217,7 @@
 - 阅读顺序。
 - 任务准入模板。
 - 线程和子 agent 分工模板。
-- 实验记录模板入口。
+- 实验记录模板入口：[`experiment-log.md`](experiment-log.md)。
 - 禁止项检查入口。
 
 具体赛题规则仍保留在 `.codex/competition-guides`，skill 只引用这些文档，避免规则复制后过期。
