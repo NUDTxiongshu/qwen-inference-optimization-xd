@@ -2,6 +2,20 @@
 
 本文指导 agent 判断何时、如何把 HYGON DCU BOWEN 的 MMAC/TensorCore 指令用于 vLLM 竞赛优化。MMAC 属于中后期 custom kernel 高阶优化资料，不是通用 vLLM 调参入口。
 
+## 何时读
+
+读本文的情况：
+
+- hipprof、HIPOPS 或 rocBLAS/compile artifact attribution 已确认 BF16 matmul、Linear、attention 内部矩阵乘或 fused kernel 是主要热点。
+- 准备评估 gfx936/BW200 native/custom skinny GEMM、MMAC/MFMA 类 kernel 或相关 feasibility probe。
+- 已经排除 TunableOp CSV、runtime 开关、简单 Triton `tl.dot`、Python-level routing 等低 ROI 路线。
+
+不必先读本文的情况：
+
+- 还没有 profile 证据，只是在选择优化方向；先读 [`experiments/INDEX.md`](experiments/INDEX.md) 和 [`optimization-playbook.md`](optimization-playbook.md)。
+- 目标瓶颈可能是 KV Cache 访存、attention memory access、Python 调度、服务启动或环境异常。
+- 只是构建、安装、服务验证或实验记录。
+
 ## 定位
 
 MMAC 是 BOWEN DCU 的底层矩阵乘指令，可通过 builtin 或 inline asm 在 HIP custom kernel 中使用。它适合在 hipprof 已经证明某个 BF16 matmul、Linear、attention 内部矩阵乘或 fused kernel 是瓶颈后，作为底层实现参考。

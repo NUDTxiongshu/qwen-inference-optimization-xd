@@ -4,6 +4,20 @@
 
 所有优化仍必须保持官方 Qwen3.5-27B bf16 权重、tokenizer、chat template、OpenAI API、采样语义、benchmark 统计口径和锁定参数不变。
 
+## 何时读
+
+读本文的情况：
+
+- 需要确认 `gfx936`、CU 数、wavefront、LDS、bank、HIP/DTK 版本或理论峰值等环境事实。
+- 需要排查 `hy-smi`、驱动、库路径、编译器、ABI、AITER/Triton/ROCm capability 或 DCU 健康状态。
+- 需要为 custom kernel 选择 block/wave/LDS/occupancy 的初始设计约束。
+
+不必先读本文的情况：
+
+- 只是判断某条优化路线是否已被拒绝；先读 [`experiments/INDEX.md`](experiments/INDEX.md)。
+- 只是跑普通构建、服务启动或 benchmark；先读 [`build-and-test-runbook.md`](build-and-test-runbook.md)。
+- 只是解释 benchmark 结果是否保留；先读 [`validation-checklist.md`](validation-checklist.md)。
+
 ## 当前环境与理论峰值
 
 当前单卡环境通过 `rocminfo` 和 `hipconfig --full` 暴露的信息：

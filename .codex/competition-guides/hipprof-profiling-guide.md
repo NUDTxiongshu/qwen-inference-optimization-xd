@@ -2,12 +2,29 @@
 
 本文指导 agent 使用 hipprof 定位 vLLM 在 DCU 上的性能瓶颈。hipprof 用于找到优化方向，不替代竞赛吞吐、SLA 或精度测试结果。
 
+## 何时读
+
+读本文的情况：
+
+- 需要采集 hipprof trace、PMC、HIPOPS timeline 或 kernel 邻近 pattern。
+- 需要把 kernel 热点映射到输入长度档、模型子图、compile artifact 或 rocBLAS shape。
+- 服务级 benchmark 已显示问题，但还不知道瓶颈在 GEMM、attention、FLA/GDN、Python 开销还是环境状态。
+
+不必先读本文的情况：
+
+- 只是确认规则红线、实验准入或方向是否已被拒绝；先读 [`rules-and-scoring.md`](rules-and-scoring.md) 和 [`experiments/INDEX.md`](experiments/INDEX.md)。
+- 只是源码改动后的构建、安装、启动或普通 benchmark；先读 [`build-and-test-runbook.md`](build-and-test-runbook.md)。
+- 已经有候选方案需要判断能否保留；先按 [`validation-checklist.md`](validation-checklist.md) 做服务级 A/B。
+
 ## 使用原则
 
 - 先用小样本 trace 找热点，再对热点 kernel 跑 PMC，最后回到竞赛测试脚本验证收益。
 - 优先 profile 单档、小样本和 decode 稳态区间，不要一开始 profile 全量测试。
 - Trace 和 PMC 分开跑，避免一次采集过多信息导致性能扰动和结果难以解释。
 - hipprof 会影响运行时性能，采集结果只用于诊断，不作为最终性能对比依据。
+- PyTorch Profiler 只作为可选辅助归因工具，用于把框架层 op、Python 开销或
+  vLLM 模块路径映射回 hipprof 看到的底层热点；不要替代 hipprof、PMC 或竞赛
+  throughput/accuracy 验证。
 - 实际可用参数以当前容器内 `hipprof -h` 为准。
 - 官方建议在 `root` 下执行 hipprof，并将输出写到主 home 目录，避免卡住或输出异常。
 - 输出目录优先选择 `/public/home/{用户名}` 下的明确子目录，不要放到临时易丢失目录。
@@ -100,6 +117,74 @@ hipprof --db hip-prof-<pid>.db --index-range <start:end>
 ```
 
 这些后处理基于已有 `.db` 文件，不需要重新运行 vLLM 服务。
+
+## PyTorch Profiler 辅助归因
+
+PyTorch Profiler 用于回答“哪个 PyTorch op、Python 调用或 vLLM 模块路径触发了
+当前热点”，不用于替代 hipprof 判断 DCU kernel 热点。默认不要每轮实验都跑；只有
+在下列场景中作为可选分支使用：
+
+- hipprof 只显示 `Cijk_*`、Triton、FLA 或其他底层 kernel 名称，无法确认对应
+  哪段 vLLM/PyTorch 代码。
+- TTFT 异常，需要区分 tokenizer、Python 调度、lazy init、`torch.compile`、
+  graph capture、prefill kernel 或首请求路径开销。
+- `kernel.csv` 显示 compute stream 有空洞，怀疑 CPU/Python 元数据准备、同步或
+  logits 后处理影响请求路径。
+- 做源码审计前，需要确认某个 `aten::linear`、`aten::matmul`、attention op 或
+  模块调用是否真实出现在 profiling 窗口内。
+
+使用前先确认当前环境可用：
+
+```bash
+python - <<'PY'
+import torch
+print("torch", torch.__version__)
+print("hip", getattr(torch.version, "hip", None))
+print("cuda_available", torch.cuda.is_available())
+print("has_torch_profiler", hasattr(torch, "profiler"))
+PY
+```
+
+vLLM 服务端必须通过 `--profiler-config` 启用 profiler，客户端或手动请求再控制
+采集窗口。示例：
+
+```bash
+cd /public/home/{用户名}/testdata
+mkdir -p /public/home/{用户名}/profiles/<experiment>/torch_profile
+
+# 临时在本地实验启动命令中加入 profiler 配置；不要写入正式评测默认配置。
+vllm serve ... \
+  --profiler-config '{"profiler":"torch","torch_profiler_dir":"/public/home/{用户名}/profiles/<experiment>/torch_profile","torch_profiler_with_stack":false,"torch_profiler_record_shapes":false,"torch_profiler_with_memory":false}'
+```
+
+服务 ready 且完成两次 `max_tokens=1` warm curl 后，手动控制短窗口：
+
+```bash
+curl -X POST http://127.0.0.1:8001/start_profile
+# run one tiny workload, for example ./run_throughput.sh 4-8K 1
+curl -X POST http://127.0.0.1:8001/stop_profile
+```
+
+如果使用 `vllm bench serve`，client 侧的 `--profile` 只是自动调用
+`/start_profile` 和 `/stop_profile`；server 侧仍必须已经设置
+`--profiler-config`。官方测试脚本不应因为 profile 方便而修改请求格式、采样参数、
+benchmark 参数或结果统计逻辑。
+
+输出通常为 `*.pt.trace.json.gz` 和 `profiler_out_<rank>.txt`，可用 Perfetto
+查看 trace。当前本地 PyTorch ROCm 后端仍使用 `ProfilerActivity.CUDA` 命名，
+这是 PyTorch 接口名称，不表示运行在 NVIDIA CUDA 环境。
+
+控制开销：
+
+- 只采几个请求，不要 profile 全量 throughput 或 accuracy。
+- 默认关闭 `record_shapes`、`with_memory`、`with_stack`、`with_flops`；只有需要
+  shape、内存或调用栈归因时再单独打开。
+- 使用 `wait_iterations`、`warmup_iterations`、`active_iterations` 或
+  `max_iterations` 限制窗口时，注意前端 profiler 可能仍覆盖更大范围；必要时设置
+  `ignore_frontend=true` 降低额外开销。
+- PyTorch Profiler 结果只用于源码归因和假设生成。保留或拒绝优化仍必须回到无
+  profiler 环境下的 `run_throughput.sh`、`run_accuracy.sh` 和必要的 hipprof/PMC
+  证据。
 
 ## PMC 深入分析
 
@@ -231,6 +316,7 @@ kernel，并在实验记录中说明可能包含启动、warmup 或 CUDA graph c
 - profile 命令：
 - 样本档位与数量：
 - 输出文件：
+- 是否使用 PyTorch Profiler 辅助归因：
 
 热点：
 

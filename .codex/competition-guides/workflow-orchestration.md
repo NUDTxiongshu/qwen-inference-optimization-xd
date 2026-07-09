@@ -2,6 +2,19 @@
 
 本文定义 vLLM 竞赛优化时如何编排主协调线程、worktree 实验线程、子 agent、验证线程和后续 skill。它是流程手册，不替代 [`rules-and-scoring.md`](rules-and-scoring.md)、[`build-and-test-runbook.md`](build-and-test-runbook.md) 或 [`validation-checklist.md`](validation-checklist.md)。
 
+## 何时读
+
+读本文的情况：
+
+- 准备启动新实验，需要写清准入假设、风险等级、写作用域和是否已有拒绝结论。
+- 需要决定主协调线程、worktree 实验线程、子 agent 和验证线程如何分工。
+- 需要判断高风险改动是否必须进入独立 worktree，或为什么当前线程可以例外承载。
+
+不必先读本文的情况：
+
+- 只是运行构建、安装、服务或 benchmark；直接读 [`build-and-test-runbook.md`](build-and-test-runbook.md)。
+- 只是判断 benchmark 是否足以保留候选；直接读 [`validation-checklist.md`](validation-checklist.md)。
+
 ## 角色与职责
 
 ### 主协调线程
@@ -70,7 +83,8 @@
 1. `AGENTS.md`
 2. [`rules-and-scoring.md`](rules-and-scoring.md)
 3. [`optimization-playbook.md`](optimization-playbook.md)
-4. [`validation-checklist.md`](validation-checklist.md)
+4. [`experiments/INDEX.md`](experiments/INDEX.md)
+5. [`validation-checklist.md`](validation-checklist.md)
 
 任务准入必须明确：
 
@@ -79,9 +93,28 @@
 - 涉及代码路径或预期写作用域。
 - 预期影响指标：吞吐、TTFT P99、TPOT P99、显存、完成率或精度。
 - 禁止项检查结论。
+- 既有实验索引结论：是否已有相同方向、是否已拒绝、是否需要新证据才能重试。
 - 是否需要 hipprof 证据。
 
+后期实验还必须通过更严格的收益准入。当前实验台账已经排除了大量低成本开关、TunableOp 单行扩展、简单 launch 参数和 runtime env 方向；新实验不得只凭直觉或单个 microbench 启动。准入说明必须补充：
+
+- 当前热点占比或调用频次证据，最好来自最近一次服务级 profile、HIPOPS timeline、rocBLAS trace 或 compile artifact attribution。
+- 理论收益上限估算，例如 `热点占比 * 预期 kernel 加速幅度`，并说明该上限是否足以超过 benchmark 噪声。
+- 为什么既有 `INDEX.md` 的已拒绝结论不适用，是新 profile 证据、不同实现路径、不同验证目标，还是不同输入长度档位。
+- 预计影响的主指标：TTFT P99、TPOT P99、Output Tokens/s、完成率、峰值显存或精度。
+- 最低服务级保留门槛。低风险配置至少要在 `all 10` 中超过噪声并不损害 SLA；高风险 kernel/低精度/显存改动必须有分档吞吐和精度验证计划。
+
+证据优先级按以下顺序解释：
+
+1. 竞赛脚本服务级 benchmark 和 accuracy A/B。
+2. 同环境、同 wheel、同启动参数的重复 A/B。
+3. 服务级 profile 或 trace attribution。
+4. standalone microbench、isolated kernel timing、单轮 `all 1` smoke。
+
+只有第 4 类证据时，默认只能进入只读探索或 feasibility probe，不能声明收益，也不能合并 runtime 候选。
+
 没有 profiling 或代码证据时，不启动高风险 kernel、MMAC、低精度或 scheduler-adjacent 改动。
+若 [`experiments/INDEX.md`](experiments/INDEX.md) 已将某方向标为 `已拒绝`，不得重复实现同一路线；只有在有新的 profile 证据、不同实现路径或不同验证目标时，才能作为新实验重开。
 
 ### 2. 探索阶段
 
@@ -105,6 +138,8 @@
 
 - 每个实验只验证一个主要假设。
 - 写作用域必须在任务提示中写清楚。
+- 高风险源码改动、custom kernel、低精度、KV Cache、PagedAttention、Attention/Linear kernel 和 runtime routing 改动必须使用独立 worktree 或明确记录为什么不能使用 worktree。
+- 主协调线程原则上不直接承载长时间实现和验证；如果因单卡资源或上下文需要在当前线程执行，实验记录必须写明原因、当前 diff 范围和回滚点。
 - 不修改模型权重、tokenizer、chat template、服务接口、评测脚本、锁定参数或 batch scheduler 语义。
 - 新增依赖、环境变量、custom kernel、`serve_args.txt` 或 `build_vllm.sh` 必须同步记录原因。
 - worker final 必须列出改动文件、优化假设、合规判断、风险和建议测试命令。
@@ -130,6 +165,7 @@
 - 实验记录完整，包含命令、日志路径和对比数据。
 
 若收益只出现在 hipprof 中，但不体现在竞赛脚本中，默认不保留该优化。
+若收益只出现在 standalone microbench、单个 kernel timing 或 `all 1` smoke 中，默认不保留为候选配置；最多作为下一轮 profile 或更强 A/B 的准入证据。
 
 ## 提示模板
 
@@ -194,19 +230,21 @@
 | 构建、安装、服务启动、测试命令 | [`build-and-test-runbook.md`](build-and-test-runbook.md) |
 | hipprof、PMC、timeline、profile 方法 | [`hipprof-profiling-guide.md`](hipprof-profiling-guide.md) |
 | DCU、DTK、驱动、硬件健康事实 | [`dcu-dtk-optimization-guide.md`](dcu-dtk-optimization-guide.md) |
+| 方向级结论、已拒绝路线、保留候选、后续入口 | [`experiments/INDEX.md`](experiments/INDEX.md) |
 | 单次实验数据、失败记录、临时观察 | [`experiments/`](experiments/) 下对应实验文件 |
 
 升级门槛：
 
 - 同类经验重复出现 2 次，才更新流程或专项文档。
 - 单次经验如果造成明显时间损失、错误方向、合规风险或测试污染，可以立即更新流程或专项文档。
-- 未达门槛的单次观察只保留在单次实验文件，不写入长期规则。
+- 未达门槛的单次观察只保留在单次实验文件；如果会影响后续方向选择，则同步到 [`experiments/INDEX.md`](experiments/INDEX.md)，但不写入长期规则。
 
 每次任务结束前，agent 必须回答：
 
 1. 这次有什么可复用经验？
 2. 该经验应该进台账、流程文档，还是暂不固化？
 3. 是否达到更新 skill 的门槛？
+4. 是否需要更新 [`experiments/INDEX.md`](experiments/INDEX.md) 的方向状态、不要重复项或后续建议？
 
 ## Skill 固化策略
 

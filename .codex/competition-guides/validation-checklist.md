@@ -36,6 +36,23 @@
 - 记录服务完成率、错误请求、OOM、异常日志。
 - 记录峰值显存、显存碎片或可用显存变化。
 
+证据分级：
+
+- `all 1`、单任务 `1` 条 accuracy 和 curl 只用于 smoke，不作为收益结论。
+- standalone microbench、isolated kernel timing 或 `rocblas-bench` 只能作为候选准入证据，不足以证明服务级收益。
+- `all 10` 可用于低风险配置初筛，但小幅收益必须通过重复 A/B 确认。
+- 高风险 kernel、低精度、KV Cache、PagedAttention、Attention/Linear routing 和显存管理改动必须跑分档吞吐和多任务 accuracy。
+- 阶段候选必须用全量或接近全量测试确认 SLA、完成率、显存和精度。
+
+小幅收益 A/B 协议：
+
+- 使用同一份源码、同一 wheel 构建方式、同一 `start_vllm.sh`、同一环境变量和同一日志记录规则。
+- 对比 baseline 与 candidate 时，记录两边的 commit/diff、wheel install 时间、服务启动日志、curl 结果和 DCU 状态。
+- 低风险候选至少使用 `baseline -> candidate -> baseline` 或 `candidate -> baseline -> candidate` 的交叉顺序，避免单次服务状态、warmup、残留进程或噪声误判。
+- 高风险候选先跑 smoke，再跑分档 throughput 和 accuracy；如果任何一档 TTFT/TPOT/完成率/显存明显回归，停止叠加新优化。
+- 若 Output Tokens/s 提升小于运行噪声，或 TPOT/TTFT 改善只出现在单轮结果中，结论应写为“待复测”或“无服务级收益”，不要标为保留候选。
+- 记录 benchmark 原始日志路径，不只记录手工摘抄数字。
+
 SLA 判断：
 
 ```text

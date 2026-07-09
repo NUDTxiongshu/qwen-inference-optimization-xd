@@ -14,6 +14,32 @@
 4. TTFT 风险控制。Prefill 和 tokenizer 端到端耗时计入 TTFT，不能只看 decode。
 5. 精度风险控制。任何低精度优化都必须保持输出语义和精度系数。
 
+## 后期阶段方向选择
+
+截至 EXP-062，实验台账已经完成一轮较宽的低成本路线排查。后续 agent 应把 [`experiments/INDEX.md`](experiments/INDEX.md) 当作准入门槛，而不是从头重新枚举开关。
+
+当前保留候选主要有两类：
+
+- PyTorch TunableOp 加载离线 rocBLAS solution CSV，用于 Qwen3.5 decode GEMM。
+- Triton unified attention prefill 的 `TILE_SIZE=16` 和 prefill `BLOCK_M=64` 参数。
+
+除非有新的 profile 证据和不同实现路径，不要继续投入以下路线：
+
+- 简单扩展 TunableOp CSV 到单个 prefill row、capture-size row、`N=8/16/128` row 或不存在的 `N=3` row。
+- 全局 attention backend replacement、direct context attention route 或简单 `BLOCK_M/TILE_SIZE/num_stages` launch sweep。
+- HIP runtime env 开关、prefix cache 开关、CUDAGraph capture size 开关。
+- FP8 KV runtime 参数、FLA/GDN chunk/tile 参数、packed recurrent decode 开关。
+- AITer/wvSplitK/LLMM1/direct `F.linear` service routing，除非先解决已记录的 gfx936 支持、ABI、compile graph 或服务级回归问题。
+- lm_head fused argmax 原型，除非有比 rocBLAS/Tensile baseline 更强的 native/custom top-1 kernel 和完整采样正确性证明。
+
+后续高价值方向应满足更高准入：
+
+- GEMM/Cijk：EXP-058 和 EXP-062 指向 MLP gate_up/down small-N replay pattern。若继续，应围绕 gfx936/BW200 native/custom skinny GEMM feasibility、CUDAGraph 兼容性、fake impl/compile graph 和服务级 routing 成本设计；不要再做单行 CSV 或 Python-level dispatch 包装。
+- 长上下文 attention：EXP-058 显示 16k-32k 分档中 `attention_2d` 占比更高。若继续，应限定在长上下文 prefill attention 的实质内存访问、数据复用或算法等价优化；standalone 改动必须先有明显收益，再进入 guarded source patch。
+- Profiling/attribution：继续优先用 HIPOPS timeline、compile cache artifact、rocBLAS trace 和短窗口 profiler 把热点映射到模型子图。不要只看全局 kernel 汇总；按输入长度档位分段判断 ROI。
+
+经验规则：standalone microbench 的收益只有在热点占比足够大、服务路径不会破坏 CUDAGraph/torch.compile、且预期端到端提升超过噪声时，才值得进入源码候选。
+
 ## 推荐优化方向
 
 ### Decode 执行路径

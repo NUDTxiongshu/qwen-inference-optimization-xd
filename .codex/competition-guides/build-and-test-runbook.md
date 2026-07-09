@@ -2,6 +2,18 @@
 
 本文只指导 agent 在本地完成 vLLM 编译、安装、服务启动和分层测试。默认模型、测试数据和脚本已经准备好，不包含平台操作、下载流程或截图说明。
 
+## 何时读
+
+读本文的情况：
+
+- 源码、kernel、启动参数、环境变量或 runtime metadata 改动后，需要构建 wheel、安装、启动服务或跑 benchmark。
+- 需要确认 `start_vllm.sh`、curl 连通性、TunableOp runtime 环境、长测日志和异常处理顺序。
+
+不必先读本文的情况：
+
+- 只是选择是否启动新实验；先读 [`experiments/INDEX.md`](experiments/INDEX.md) 和 [`workflow-orchestration.md`](workflow-orchestration.md)。
+- 只是判断结果是否足以保留；先读 [`validation-checklist.md`](validation-checklist.md)。
+
 ## 编译与安装
 
 源码改动后必须重新构建 wheel，并安装新生成的包后再启动服务或运行测试。
