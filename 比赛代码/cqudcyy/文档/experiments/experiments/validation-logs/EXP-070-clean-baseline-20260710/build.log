@@ -1,0 +1,13 @@
+/usr/local/lib/python3.10/dist-packages/setuptools_scm/_integration/version_inference.py:51: UserWarning: version of None already set
+  warnings.warn(self.message)
+running bdist_wheel
+running build
+running build_py
+copying vllm/version.py -> build/lib.linux-x86_64-cpython-310/vllm
+running egg_info
+writing vllm.egg-info/PKG-INFO
+writing dependency_links to vllm.egg-info/dependency_links.txt
+writing entry points to vllm.egg-info/entry_points.txt
+writing requirements to vllm.egg-info/requires.txt
+writing top-level names to vllm.egg-info/top_level.txt
+build_timeout_utc=2026-07-10T10:51:37Z
